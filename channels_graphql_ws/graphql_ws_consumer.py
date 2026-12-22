@@ -84,6 +84,21 @@ from .serializer import Serializer
 LOG = logging.getLogger(__name__)
 
 
+async def _resolve_in_database_thread(
+    next_resolver: Callable[..., Any],
+    root: Any,
+    info: graphql.GraphQLResolveInfo,
+    **kwargs: Any,
+) -> Any:
+    """Run synchronous Django resolvers outside the event loop."""
+    if inspect.iscoroutinefunction(next_resolver):
+        return await next_resolver(root, info, **kwargs)
+    result = await channels.db.database_sync_to_async(next_resolver)(
+        root, info, **kwargs
+    )
+    return await result if inspect.isawaitable(result) else result
+
+
 class GraphqlWsConsumer(ch_websocket.AsyncJsonWebsocketConsumer):
     """Channels consumer for the WebSocket GraphQL backend.
 
@@ -166,6 +181,7 @@ class GraphqlWsConsumer(ch_websocket.AsyncJsonWebsocketConsumer):
     # Docs about async middlewares are still missing - read the
     # GraphQL-core sources to know more.
     middleware: Optional[graphql.Middleware] = None
+    run_sync_resolvers_in_thread: bool = False
 
     async def on_connect(self, payload):
         """Client connection handler.
@@ -277,6 +293,12 @@ class GraphqlWsConsumer(ch_websocket.AsyncJsonWebsocketConsumer):
             self._middleware = self.middleware
             if not isinstance(self._middleware, graphql.MiddlewareManager):
                 self._middleware = graphql.MiddlewareManager(*self._middleware)
+
+        if self.run_sync_resolvers_in_thread:
+            middlewares = self._middleware.middlewares if self._middleware else ()
+            self._middleware = graphql.MiddlewareManager(
+                _resolve_in_database_thread, *middlewares
+            )
 
         super().__init__(*args, **kwargs)
 
@@ -732,6 +754,8 @@ class GraphqlWsConsumer(ch_websocket.AsyncJsonWebsocketConsumer):
             # Prepare a context object.
             context = DictAsObject({})
             context.channels_scope = self.scope
+            if "user" in self.scope:
+                context.user = self.scope["user"]
             context.channel_name = self.channel_name
             context.graphql_operation_name = op_name
             context.graphql_operation_id = op_id
