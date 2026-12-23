@@ -177,7 +177,7 @@ async def test_authenticated_user_context_supports_sync_orm(subprotocol: str) ->
         username = graphene.String()
 
         def resolve_username(self, info: GraphQLResolveInfo) -> str:
-            return user_model.objects.get(pk=info.context.user.pk).username
+            return str(user_model.objects.get(pk=info.context.user.pk).username)
 
     class Consumer(GraphqlWsConsumer):
         schema = graphene.Schema(query=Query)
