@@ -25,6 +25,8 @@ from typing import List
 
 import graphene
 import pytest
+from asgiref.typing import ASGIReceiveCallable, ASGISendCallable
+from graphql import GraphQLResolveInfo
 
 import channels_graphql_ws.dict_as_object
 
@@ -154,3 +156,50 @@ async def test_context_channels_scope_lifetime(gql, subprotocol):
     assert run_log[2] is False, "Data stays between connections!"
     assert run_log[0:2] == [False, True], "Data lost within a single connection!"
     assert run_log[2:4] == [False, True], "Data lost within a single connection!"
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("subprotocol", ["graphql-transport-ws", "graphql-ws"])
+async def test_authenticated_user_context_supports_sync_orm(subprotocol: str) -> None:
+    from channels.db import database_sync_to_async
+    from django.contrib.auth import get_user_model
+
+    from channels_graphql_ws import GraphqlWsConsumer
+    from channels_graphql_ws.testing import GraphqlWsClient, GraphqlWsTransport
+
+    user_model = get_user_model()
+    user = await database_sync_to_async(user_model.objects.create_user)(
+        username="subscriber"
+    )
+
+    class Query(graphene.ObjectType):
+        username = graphene.String()
+
+        def resolve_username(self, info: GraphQLResolveInfo) -> str:
+            return str(user_model.objects.get(pk=info.context.user.pk).username)
+
+    class Consumer(GraphqlWsConsumer):
+        schema = graphene.Schema(query=Query)
+        run_sync_resolvers_in_thread = True
+
+    consumer = Consumer.as_asgi()
+
+    async def application(
+        scope: dict, receive: ASGIReceiveCallable, send: ASGISendCallable
+    ) -> None:
+        await consumer({**scope, "user": user}, receive, send)
+
+    client = GraphqlWsClient(
+        transport=GraphqlWsTransport(application, "/graphql/", subprotocol=subprotocol),
+        subprotocol=subprotocol,
+    )
+    await client.connect_and_init()
+    try:
+        operation_id = await client.start(query="{ username }")
+        assert await client.receive_next(operation_id) == {
+            "data": {"username": "subscriber"}
+        }
+        await client.receive_complete(operation_id)
+    finally:
+        await client.finalize()

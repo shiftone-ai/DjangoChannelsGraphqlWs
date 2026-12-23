@@ -350,8 +350,14 @@ the the Django's guide
   issued.
 - Each request (WebSocket message) processing starts in the main thread.
   The request's parsing and validation is offloaded into the thread
-  pool. Resolver calls made from the main thread. And for each resolver
-  it checks whether the resolver is awaitable and `await` it if so.
+  pool. By default, resolvers are called on the event loop. Awaitable
+  resolver results are awaited.
+- Set `run_sync_resolvers_in_thread = True` on the consumer when synchronous
+  resolvers use Django's ORM. Asynchronous resolvers still run on the event loop.
+  The `Subscription.subscribe` and `Subscription.unsubscribed` hooks are
+  invoked on the event loop even when this option is enabled. To use the ORM
+  in either hook, define it with `async def` and use Django's async ORM or wrap
+  synchronous database calls with `channels.db.database_sync_to_async`.
 
 
 ### Context and scope
@@ -385,8 +391,8 @@ application = channels.routing.ProtocolTypeRouter({
 })
 ```
 
-This gives you a Django user `info.context.channels_scope["user"]` in
-all the resolvers. To authenticate user you can create a `Login`
+The authenticated Django user is available to resolvers as `info.context.user`
+and `info.context.channels_scope["user"]`. To authenticate user you can create a `Login`
 mutation like the following:
 
 ```python
