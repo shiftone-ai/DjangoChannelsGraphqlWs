@@ -288,22 +288,22 @@ class GraphqlWsConsumer(ch_websocket.AsyncJsonWebsocketConsumer):
         # MiddlewareManager maintains internal cache for resolvers
         # wrapped with middlewares. Using the same manager for all
         # operations improves performance.
-        middleware = self.middleware
-        manager = None
-        if middleware:
-            manager = (
-                middleware
-                if isinstance(middleware, graphql.MiddlewareManager)
-                else graphql.MiddlewareManager(*middleware)
-            )
+        self._middleware = None
+        if self.middleware:
+            self._middleware = self.middleware
+            if not isinstance(self._middleware, graphql.MiddlewareManager):
+                self._middleware = graphql.MiddlewareManager(*self._middleware)
 
         if self.run_sync_resolvers_in_thread:
-            middlewares = manager.middlewares if manager else ()
-            manager = graphql.MiddlewareManager(
+            middleware = self._middleware
+            middlewares = (
+                middleware.middlewares
+                if isinstance(middleware, graphql.MiddlewareManager)
+                else ()
+            )
+            self._middleware = graphql.MiddlewareManager(
                 _resolve_in_database_thread, *middlewares
             )
-
-        self._middleware = manager
 
         super().__init__(*args, **kwargs)
 
